@@ -5,109 +5,143 @@ from tensorflow.keras.preprocessing import image
 from PIL import Image, UnidentifiedImageError
 import pickle
 
-# --- HARUS di bagian paling atas ---
+# --- KONFIGURASI HALAMAN ---
 st.set_page_config(
-    page_title="Prediksi Penyakit Tanaman",
+    page_title="PlantCare AI",
     page_icon="🌿",
-    layout="centered"
+    layout="wide" # Menggunakan mode lebar untuk fleksibilitas layout
 )
 
-# --- Load Model dan Label Map ---
-model_path = 'Model.h5'
-label_map_path = 'label_map.pkl'
-
-# Load model tanpa pesan sukses
-try:
-    model = tf.keras.models.load_model(model_path)
-except Exception as e:
-    st.error(f"Gagal load model: {e}")
-    st.stop()
-
-# Load label map tanpa pesan sukses
-try:
-    with open(label_map_path, 'rb') as f:
-        label_map = pickle.load(f)
+# --- CUSTOM CSS UNTUK TAMPILAN MENARIK ---
+st.markdown("""
+    <style>
+    /* Background utama */
+    .stApp {
+        background: url("https://images.unsplash.com/photo-1523301343968-6a6ebf63c672?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80");
+        background-size: cover;
+    }
     
-    # Validasi format label map
-    if not isinstance(label_map, dict) or len(label_map) == 0:
-        raise ValueError("Label map tidak valid atau kosong")
-    
-    # Buat mapping index ke label
-    idx_to_label = {v: k for k, v in label_map.items()}
-except Exception as e:
-    st.error(f"Gagal load label map: {e}")
-    st.stop()
+    /* Overlay untuk membuat konten lebih terbaca (Glassmorphism) */
+    .main .block-container {
+        background: rgba(255, 255, 255, 0.85);
+        padding: 3rem;
+        border-radius: 20px;
+        box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+        margin-top: 2rem;
+        margin-bottom: 2rem;
+    }
 
-# --- Fungsi Prediksi ---
-def predict_disease(img):
-    img = img.resize((224, 224))  # sesuai input model InceptionV3
+    /* Styling Judul */
+    h1 {
+        color: #2e7d32;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        text-align: center;
+        font-weight: 700;
+    }
+
+    /* Styling Button */
+    .stButton>button {
+        width: 100%;
+        border-radius: 10px;
+        height: 3em;
+        background-color: #2e7d32 !important;
+        transition: 0.3s;
+    }
+    .stButton>button:hover {
+        background-color: #1b5e20 !important;
+        transform: scale(1.02);
+    }
+
+    /* Menyesuaikan border uploader */
+    .stFileUploader {
+        border: 2px dashed #2e7d32;
+        border-radius: 15px;
+        padding: 10px;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+# --- FUNGSI LOAD MODEL ---
+@st.cache_resource # Cache agar tidak loading berulang kali
+def load_assets():
+    try:
+        model = tf.keras.models.load_model('Model.h5')
+        with open('label_map.pkl', 'rb') as f:
+            label_map = pickle.load(f)
+        idx_to_label = {v: k for k, v in label_map.items()}
+        return model, idx_to_label
+    except Exception as e:
+        st.error(f"Gagal memuat file: {e}")
+        return None, None
+
+model, idx_to_label = load_assets()
+
+# --- FUNGSI PREDIKSI ---
+def predict_disease(img, model, idx_to_label):
+    img = img.resize((224, 224))
     img_array = image.img_to_array(img)
     img_array = np.expand_dims(img_array, axis=0)
     img_array = img_array / 255.0
 
-    prediction = model.predict(img_array, verbose=0)  # nonaktifkan logging prediksi
+    prediction = model.predict(img_array, verbose=0)
     predicted_class = np.argmax(prediction, axis=1)[0]
     confidence = np.max(prediction)
-
-    # Cek jika kelas prediksi ada di mapping
-    if predicted_class not in idx_to_label:
-        available_classes = ", ".join(map(str, idx_to_label.keys()))
-        raise ValueError(
-            f"Predicted class {predicted_class} tidak ada di label map. "
-            f"Kelas yang tersedia: {available_classes}"
-        )
-
+    
     return idx_to_label[predicted_class], confidence
 
-# --- Streamlit UI ---
-st.title("🌿🔍 Prediksi Penyakit Tanaman Pertanian")
-st.markdown("Upload gambar daun tanaman, dan model akan memprediksi penyakitnya.")
+# --- UI CONTENT ---
+st.title("🌿 PlantCare AI: Detektor Penyakit Daun")
+st.write("<p style='text-align: center;'>Identifikasi kesehatan tanaman Anda secara instan menggunakan teknologi Deep Learning.</p>", unsafe_allow_html=True)
+
 st.markdown("---")
 
-uploaded_file = st.file_uploader(
-    "Pilih gambar daun...", 
-    type=["jpg", "jpeg", "png"],
-    accept_multiple_files=False
-)
+# Menggunakan kolom untuk membagi layout
+col1, col2 = st.columns([1, 1], gap="large")
 
-if uploaded_file is not None:
-    try:
-        img = Image.open(uploaded_file)
-        
-        # Tampilkan gambar dengan kompatibilitas versi
+with col1:
+    st.subheader("📸 Upload Gambar")
+    uploaded_file = st.file_uploader(
+        "Seret atau pilih gambar daun tanaman...", 
+        type=["jpg", "jpeg", "png"]
+    )
+    
+    if uploaded_file is not None:
         try:
-            st.image(img, caption="Gambar yang diupload", use_container_width=True)
-        except TypeError:
-            # Fallback untuk versi Streamlit lawas
-            st.image(img, caption="Gambar yang diupload", width=300)
-            
-    except UnidentifiedImageError:
-        st.error("File yang diupload bukan gambar yang valid. Mohon upload file JPG, JPEG, atau PNG.")
-        st.stop()
-    except Exception as e:
-        st.error(f"Gagal memproses gambar: {e}")
-        st.stop()
+            img = Image.open(uploaded_file)
+            # Menampilkan preview dengan ukuran yang pas
+            st.image(img, caption="Gambar yang dipilih", use_container_width=True)
+        except UnidentifiedImageError:
+            st.error("File bukan gambar yang valid.")
 
-    if st.button("Prediksi", type="primary"):
-        with st.spinner("Menganalisis gambar..."):
-            try:
-                label, confidence = predict_disease(img)
-                
-                # Tampilkan hasil dengan format menarik
-                st.success(f"**Hasil Prediksi:** {label}")
-                st.metric(
-                    label="Tingkat Akurasi", 
-                    value=f"{confidence*100:.2f}%",
-                    delta="tinggi" if confidence > 0.75 else "sedang"
-                )
-                
-                # Tampilkan emoji sesuai hasil
-                if "sehat" in label.lower():
-                    st.balloons()
-                    st.success("🎉 Tanaman sehat! 🎉")
-                else:
-                    st.warning("⚠️ Terdeteksi penyakit! Perlu penanganan.")
+with col2:
+    st.subheader("🔍 Analisis")
+    if uploaded_file is not None:
+        if st.button("Mulai Deteksi", type="primary"):
+            with st.spinner("Sedang menganalisis daun..."):
+                try:
+                    label, confidence = predict_disease(img, model, idx_to_label)
                     
-            except Exception as e:
-                st.error(f"Error saat prediksi: {str(e)}")
-                st.error("Silakan coba dengan gambar lain atau hubungi support.")
+                    # Hasil dalam box menarik
+                    st.success(f"### Hasil: {label}")
+                    
+                    # Tampilan Metrik
+                    st.metric(
+                        label="Tingkat Keyakinan (Confidence)", 
+                        value=f"{confidence*100:.2f}%"
+                    )
+
+                    # Penjelasan Tambahan
+                    if "sehat" in label.lower():
+                        st.balloons()
+                        st.info("Kabar baik! Tanaman Anda terlihat dalam kondisi prima. Tetap jaga penyiraman dan nutrisinya.")
+                    else:
+                        st.warning(f"Terdeteksi gejala **{label}**. Disarankan untuk melakukan isolasi pada tanaman agar tidak menyebar ke tanaman lain.")
+                        
+                except Exception as e:
+                    st.error(f"Terjadi kesalahan: {e}")
+    else:
+        st.info("Silakan upload gambar di panel kiri terlebih dahulu untuk melihat hasil analisis.")
+
+# Footer
+st.markdown("---")
+st.write("<p style='text-align: center; color: grey;'>© 2024 PlantCare AI Project - Solusi Pertanian Cerdas</p>", unsafe_allow_html=True)
